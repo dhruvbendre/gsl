@@ -1,21 +1,16 @@
-streamlit
-pandas
-numpy
-bcrypt
-segno
-supabase
-langchain
-reportlab
-groq
-langchain-community
-sentence-transformers
-chromadb
-pypdf
-pymupdf
-langchain-text-splitters
-langchain-groq
-torchvision
-agno
-duckduckgo-search
-ddgs
-protobuf==3.20.3
+# UI
+streamlit==1.69.0
+
+# Database
+supabase==2.34.3
+
+# QR code and PDF receipt
+segno==1.6.6
+reportlab==5.1.0
+
+# Know More assistant
+groq==1.7.0
+chromadb==1.5.9
+pypdf==7.4.2
+langchain-text-splitters==1.2.0
+tokenizers==0.23.3  # chromadb 1.5.9 breaks on tokenizers 1.x

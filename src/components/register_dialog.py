@@ -1,9 +1,5 @@
 import streamlit as st
-import segno
-import io
-from src.database.db import create_registrations
-from src.screens.pay_screen import pay_screen
-from src.database.db import get_team_mem
+from src.database.db import create_registrations, get_team_mem
 
 @st.dialog("Register for hackathon")
 def register_dialog():
@@ -39,12 +35,14 @@ def register_dialog():
 
     member3 = st.text_input("Member 4",width="stretch")
 
-    if st.button("Proceed further", use_container_width=True):
+    if st.button("Proceed further", width="stretch"):
         with st.spinner("Let's get you registered..."):
-            if fullname and email and mobile and schoolname and teamname and teamsize and city and pincode:
+            if teamsize and teamsize.strip() not in ("1", "2", "3", "4"):
+                st.error("🚫 Team size must be a number from 1 to 4.")
+            elif fullname and email and mobile and schoolname and teamname and teamsize and city and pincode:
                 try:
                     # 1. Save data into registrations table
-                    new_reg_data = create_registrations(fullname, email, mobile, schoolname, teamname, teamsize, city, pincode)
+                    new_reg_data = create_registrations(fullname, email, mobile, schoolname, teamname, teamsize.strip(), city, pincode)
                 
                     # 2. Verify row generation success and grab the unique ID key
                     if new_reg_data and len(new_reg_data) > 0:
@@ -68,7 +66,7 @@ def register_dialog():
                     if "email" in error_msg and ("unique" in error_msg or "already exists" in error_msg):
                         st.error("✉️ This email address is already registered. Please use a different one.")
 
-                    elif "teamname" in error_msg or "team_name" in error_msg and ("unique" in error_msg or "already exists" in error_msg):
+                    elif ("teamname" in error_msg or "team_name" in error_msg) and ("unique" in error_msg or "already exists" in error_msg):
                         st.error("👥 This team name is already taken. Please choose a unique name for your team.")
 
                     elif "team_size" in error_msg or "limit" in error_msg:
@@ -80,16 +78,7 @@ def register_dialog():
                     else:
                         # Fallback for unexpected errors (still keeping it clean for the user)
                         st.error("⚠️ Something went wrong while saving your details. Please double-check your inputs.")
-                        # Optional: Log the real error to your terminal for debugging
-                        print(f"DEBUG DB ERROR: {e}")
+                        print(f"Registration failed: {type(e).__name__}: {e}")
                         
             else:
                 st.error("Please fill all the fields marked with an asterisk (*)")
-            
-                
-                    
-                
-                    
-
-
-                

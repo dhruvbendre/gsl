@@ -2,12 +2,12 @@ import streamlit as st
 from groq import Groq
 from src.ui.base_layout import style_base_layout
 from src.pipelines.RAG import initialize_rag, generate_output
-import re
 
 @st.cache_resource
 def get_client():
     return Groq(
-        api_key=st.secrets["API_KEY"]
+        api_key=st.secrets["API_KEY"],
+        timeout=30
     )
 
 def know_more():
@@ -25,7 +25,12 @@ def know_more():
     # Load RAG only once
     if "retriever" not in st.session_state:
         with st.spinner("Loading knowledge base..."):
-            st.session_state.retriever = initialize_rag()
+            try:
+                st.session_state.retriever = initialize_rag()
+            except Exception as e:
+                print(f"Knowledge base failed to load: {type(e).__name__}: {e}")
+                st.error("The knowledge base could not be loaded. Please try again in a minute.")
+                return
 
     retriever = st.session_state.retriever
 
@@ -57,13 +62,6 @@ def know_more():
                 client=client,
                 top_k=3
             )
-
-        response = re.sub(
-            r"<think>.*?</think>",
-            "",
-            response,
-            flags=re.DOTALL
-        ).strip()
 
         with st.chat_message("assistant"):
             st.markdown(response)

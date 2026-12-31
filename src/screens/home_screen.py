@@ -1,11 +1,6 @@
 import streamlit as st
-from src.screens.hackathon_screen import hackathon_screen
-from src.ui.base_layout import style_base_layout
 from src.ui.home_layout import home_header
 from src.components.register_dialog import register_dialog
-from src.screens.know_more_screen import know_more
-from src.pipelines.RAG import EmbeddingManager,VectorStoreManager,RAGRetriever,load_all_pdfs,split_docs
-from langchain_groq import ChatGroq
 
 def home_screen():
     home_header()
@@ -23,7 +18,7 @@ def home_screen():
                 file_name="STEM_Hackathon_Brochure.pdf", 
                 mime="application/pdf",                 
                 key="h1_broch",
-                use_container_width=True                
+                width="stretch"
             )
     with col3:
         if st.button("Know More",width="stretch"):
@@ -67,17 +62,18 @@ def home_screen():
     <div class="info-card">
         <div class="card-title">Event Days</div>
         <div class="card-body">
-            <strong>23–24 June 2026</strong><br>
+            <strong>23–24 June 2026 (event ended)</strong><br>
             2 days of innovation, workshops, mentoring sessions, project building, and final presentations.
         </div>
     </div>
 
     <div class="info-card">
-        <div class="card-title">Hurry Up!</div>
+        <div class="card-title">Past Event</div>
         <div class="card-body">
-            <strong>Registration Closes 10 June</strong><br>
-            Limited seats available. Secure your team's spot before applications close.
+            <strong>Registration closed 10 June 2026</strong><br>
+            You can still try the registration steps as a demo. Please do not send a payment.
         </div>
+    </div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -85,5 +81,3 @@ def home_screen():
     if st.button("Explore more"):
         st.session_state['type']='Explore'
         st.rerun()
-        
-

@@ -1,0 +1,3 @@
+# The pages use white text, which the light theme makes unreadable inside alerts.
+[theme]
+base = "dark"
