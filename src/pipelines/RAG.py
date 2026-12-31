@@ -1,173 +1,87 @@
-from langchain_core.documents import Document
-import streamlit as st
-from langchain_community.document_loaders.text import TextLoader
 import os
-from langchain_community.document_loaders.pdf import PyPDFLoader
-from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sentence_transformers import SentenceTransformer
-import chromadb
 import uuid
 
-def load_all_pdfs():
-    folder_path = "src/database"
-    num_docs = 0
-    all_docs = []
+import chromadb
+import streamlit as st
+from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
 
-    for filename in os.listdir(folder_path):
+PDF_FOLDER = "src/database"
+MODEL = "openai/gpt-oss-120b"
+BATCH_SIZE = 100
+
+
+def load_all_pdfs(folder_path=PDF_FOLDER):
+    """Return one (text, metadata) pair per PDF page."""
+    from pypdf import PdfReader
+
+    pages = []
+    for filename in sorted(os.listdir(folder_path)):
         if filename.lower().endswith(".pdf"):
-            # complete file path
-            pdf_path = os.path.join(folder_path, filename)
-
-            loader = PyPDFLoader(pdf_path)
-            doc = loader.load()
-            
-            all_docs.extend(doc)
-            num_docs += 1
-
-    print("total pdfs:", num_docs)
-    print("total pages:", len(all_docs))
-    return all_docs
+            reader = PdfReader(os.path.join(folder_path, filename))
+            for number, page in enumerate(reader.pages):
+                pages.append((page.extract_text(), {"source": filename, "page": number}))
+    return pages
 
 
-def split_docs(documents, chunk_size=75, chunk_overlap=20):
-    
-    text_splitter = RecursiveCharacterTextSplitter(
-        chunk_size = chunk_size,
-        chunk_overlap = chunk_overlap
-    )
+def split_docs(pages, chunk_size=600, chunk_overlap=100):
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-    chunked_docs = text_splitter.split_documents(documents)
-    return chunked_docs
+    splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    return splitter.create_documents([text for text, _ in pages], [meta for _, meta in pages])
+
 
 class EmbeddingManager:
-    def __init__(self, model_name="all-MiniLM-L6-v2"):
-        
-        self.model_name=model_name
-        print("loading model....", self.model_name)
-        self.model = SentenceTransformer(self.model_name)
-        print("embedding dimensions=", self.model.get_sentence_embedding_dimension())
+    """all-MiniLM-L6-v2 through chromadb's ONNX build: the same model without torch."""
+
+    def __init__(self):
+        self.model = ONNXMiniLM_L6_V2()
+
+    def generate_embeddings(self, texts):
+        return self.model(texts)
 
 
-    def generate_embeddings(self, text):
-        embeddings = self.model.encode(text, show_progress_bar=True)
-        print("embeddings shape:", embeddings.shape)
-        return embeddings
-    
 class VectorStoreManager:
-    def __init__(self, persist_directory="src/database", collection_name="pdf_documents"):
-        self.collection_name = collection_name
-        self.persist_directory = persist_directory
-        self.collection = None
-        self.client = None
-
-        self._initialize_store()
-
-    def _initialize_store(self):
-        os.makedirs(self.persist_directory, exist_ok=True)
-        
-        # create a client
-        self.client = chromadb.PersistentClient(path=self.persist_directory)
-
-        # create the collection
+    def __init__(self, persist_directory=PDF_FOLDER, collection_name="pdf_documents"):
+        self.client = chromadb.PersistentClient(path=persist_directory)
         self.collection = self.client.get_or_create_collection(
-            name=self.collection_name,
-            metadata={"description": "vector store collection for pdf embeddings in RAG"}
+            name=collection_name,
+            metadata={"hnsw:space": "cosine"},
         )
-
-        print("initialized the vector store with collection:", self.collection_name)
-        print("docs in collection:", self.collection.count())
 
     def add_documents(self, documents, embeddings):
         if len(documents) != len(embeddings):
             raise ValueError("num of documents does not match num of embeddings")
 
+        ids = [f"doc_{uuid.uuid4()}" for _ in documents]
+        texts = [doc.page_content for doc in documents]
+        metadatas = [doc.metadata for doc in documents]
 
-        # store => ids, embedding, document, metadata
-        ids = []
-        all_metadata = []
-        documents_content = []
-        embeddings_list = []
-
-        for i, (doc, embedding) in enumerate(zip(documents, embeddings)):
-            doc_id = f"doc_{uuid.uuid4()}"
-            ids.append(doc_id)
-
-            metadata = dict(doc.metadata)
-            metadata["doc_index"] = i
-            metadata["content_length"] = len(doc.page_content)
-            all_metadata.append(metadata)
-
-            documents_content.append(doc.page_content)
-
-            embeddings_list.append(embedding.tolist())
-
+        for start in range(0, len(ids), BATCH_SIZE):
+            batch = slice(start, start + BATCH_SIZE)
             self.collection.add(
-                ids=ids,
-                metadatas=all_metadata,
-                documents=documents_content,
-                embeddings=embeddings_list
+                ids=ids[batch],
+                documents=texts[batch],
+                metadatas=metadatas[batch],
+                embeddings=embeddings[batch],
             )
 
-        print("total documents added in vector store=", len(documents_content))
-        print("docs in collection:", self.collection.count())
 
 class RAGRetriever:
     def __init__(self, embedding_manager, vector_store):
         self.embedding_manager = embedding_manager
         self.vector_store = vector_store
 
-
-    def retrieve(self, query, top_k=5, score_threshold=0.0):
-        # query => embedding
-        query_embeddings = self.embedding_manager.generate_embeddings([query])[0]
-
-        # semantic search
+    def retrieve(self, query, top_k=5):
+        """Return the top_k closest chunks, best first."""
         results = self.vector_store.collection.query(
-            query_embeddings=[query_embeddings.tolist()],
-            n_results=top_k
+            query_embeddings=self.embedding_manager.generate_embeddings([query]),
+            n_results=top_k,
         )
+        return results["documents"][0]
 
-        # cosine similarity
-        retrieved_docs=[]
-        
-        if results["documents"] and results["documents"][0]:
-            ids = results["ids"][0]
-            metadatas = results["metadatas"][0]
-            documents = results["documents"][0]
-            distances = results["distances"][0]
-
-            for i, (doc_id, metadata, document, distance) in enumerate(zip(ids, metadatas, documents, distances)):
-                similarity_score = 1 - distance
-
-                if similarity_score >= score_threshold:
-                    retrieved_docs.append({
-                        "id": doc_id,
-                        "document": document,
-                        "metadata": metadata,
-                        "distance": distance,
-                        "similarity_score": similarity_score,
-                        "rank" : i + 1
-                    })
-
-            print(f"retrieved {len(retrieved_docs)} documents")
-
-        else:
-            print("no documents found")
-
-        return retrieved_docs
-
-from groq import Groq
 
 def generate_output(query, retriever, client, top_k=3):
-
-    results = retriever.retrieve(
-        query=query,
-        top_k=top_k
-    )
-
-    context = "\n\n".join(
-        [doc["document"] for doc in results]
-    )
+    context = "\n\n".join(retriever.retrieve(query=query, top_k=top_k))
 
     if not context:
         return "I couldn't find any relevant information in the documents."
@@ -188,48 +102,39 @@ say:
 'I could not find that information in the documents.'
 """
 
-    completion = client.chat.completions.create(
-        model="qwen/qwen3-32b",
-        messages=[
-            {
-                "role": "system",
-                "content": "You answer questions using provided documents only."
-            },
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ]
-    )
+    try:
+        completion = client.chat.completions.create(
+            model=MODEL,
+            reasoning_effort="low",
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You answer questions using provided documents only."
+                },
+                {
+                    "role": "user",
+                    "content": prompt
+                }
+            ]
+        )
+        answer = completion.choices[0].message.content
+    except Exception as e:
+        print(f"Groq request failed: {type(e).__name__}: {e}")
+        if getattr(e, "status_code", None) == 429:
+            return "The assistant is busy right now. Please wait a minute and ask again."
+        return "Sorry, the assistant is not available right now. Please try again later."
 
-    return completion.choices[0].message.content
+    return answer or "Sorry, I could not write an answer. Please try asking again."
 
 
 @st.cache_resource
 def initialize_rag():
-
-    docs = load_all_pdfs()
-
-    chunks = split_docs(docs)
-
     embedding_manager = EmbeddingManager()
-
     vector_store = VectorStoreManager()
 
     if vector_store.collection.count() == 0:
+        chunks = split_docs(load_all_pdfs())
+        embeddings = embedding_manager.generate_embeddings([c.page_content for c in chunks])
+        vector_store.add_documents(chunks, embeddings)
 
-        embeddings = embedding_manager.generate_embeddings(
-            [chunk.page_content for chunk in chunks]
-        )
-
-        vector_store.add_documents(
-            chunks,
-            embeddings
-        )
-
-    retriever = RAGRetriever(
-        embedding_manager,
-        vector_store
-    )
-
-    return retriever
+    return RAGRetriever(embedding_manager, vector_store)
