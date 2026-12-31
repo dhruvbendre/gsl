@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -52,6 +53,11 @@ def test_groq_failure_gives_friendly_message():
     fake = SimpleNamespace(retrieve=lambda **_: ["context"])
     answer = RAG.generate_output("q", fake, client)
     assert "not available" in answer and "decommissioned" not in answer
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    st.cache_resource.clear()  # otherwise one test's fake database leaks into the next
 
 
 def app(kind=None):
