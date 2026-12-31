@@ -111,3 +111,16 @@ def test_receipt_does_not_claim_payment():
     from src.screens.pay_screen import generate_receipt_reportlab
     text = PdfReader(BytesIO(generate_receipt_reportlab("A <b> & B", "a@example.com", "T"))).pages[0].extract_text()
     assert "PENDING VERIFICATION" in text and "CONFIRMED" not in text and "A <b> & B" in text
+
+
+def test_unreachable_database_is_not_blamed_on_the_user():
+    import httpx
+    db = MagicMock()
+    db.table.return_value.insert.return_value.execute.side_effect = httpx.ConnectError("no such host")
+    with patch("supabase.create_client", return_value=db):
+        at = app().run()
+        next(b for b in at.button if b.label == "Register !").click().run()
+        for field in at.text_input:
+            field.set_value("2")
+        next(b for b in at.button if b.label == "Proceed further").click().run()
+    assert "cannot be reached" in at.error[0].value
