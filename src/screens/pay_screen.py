@@ -2,15 +2,13 @@ import streamlit as st
 import segno
 import io
 from src.database.db import get_registrations
-from reportlab.pdfgen import canvas
-from io import BytesIO
-import supabase
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 from src.ui.base_layout import style_base_layout
-from src.pipelines.mail_sender import trigger_agno_groq_email
+from src.pipelines.mail_sender import send_confirmation_email
 
 
 def generate_qr(data_string):
@@ -20,6 +18,8 @@ def generate_qr(data_string):
     return out.getvalue()
 
 def generate_receipt_reportlab(fullname, email, teamname, amount="Rs. 100.00"):
+    # reportlab reads these as markup, so a name like "A < B" would break the PDF.
+    fullname, email, teamname = (escape(str(v)) for v in (fullname, email, teamname))
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer, pagesize=letter,
@@ -47,12 +47,12 @@ def generate_receipt_reportlab(fullname, email, teamname, amount="Rs. 100.00"):
     )
     status_style = ParagraphStyle(
         'StatusText', parent=styles['Normal'], fontSize=10, leading=14,
-        textColor=colors.HexColor("#2E7D32"), fontName="Helvetica-Bold"
+        textColor=colors.HexColor("#B26A00"), fontName="Helvetica-Bold"
     )
 
     story = []
     story.append(Paragraph("GET SET LEARN HACKATHON", title_style))
-    story.append(Paragraph("Official Registration & Payment Receipt", subtitle_style))
+    story.append(Paragraph("Official Registration Receipt", subtitle_style))
     story.append(Spacer(1, 10))
     
     story.append(Paragraph("<b>Receipt To:</b>", heading_style))
@@ -60,13 +60,13 @@ def generate_receipt_reportlab(fullname, email, teamname, amount="Rs. 100.00"):
     story.append(Paragraph(f"<b>Email Address:</b> {email}", text_style))
     story.append(Paragraph(f"<b>Registered Team:</b> {teamname}", text_style))
     
-    story.append(Paragraph("<b>Payment Status:</b> PAID / CONFIRMED", status_style))
+    story.append(Paragraph("<b>Payment Status:</b> PAYMENT PENDING VERIFICATION", status_style))
     story.append(Spacer(1, 20))
     
     table_data = [
         [Paragraph("<b>Description</b>", text_style), Paragraph("<b>Amount</b>", amount_text_style)],
         [Paragraph("Hackathon Entry Fee (Team Registration)", text_style), Paragraph(amount, amount_text_style)],
-        [Paragraph("<b>Total Paid</b>", text_style), Paragraph(f"<b>{amount}</b>", amount_text_style)]
+        [Paragraph("<b>Total Due</b>", text_style), Paragraph(f"<b>{amount}</b>", amount_text_style)]
     ]
     
     item_table = Table(table_data, colWidths=[380, 150])
@@ -103,11 +103,10 @@ def pay_screen():
         email = st.session_state.get("reg_email", "N/A")
         teamname = st.session_state.get("reg_teamname", "Team")
 
-    style_base_layout() 
-    
     col1, col2 = st.columns(2)
     with col1:
         st.header("Please Pay to Proceed")
+        st.write("**This event has ended. This page is a demo, so please do not send a payment.**")
         qr_bytes = generate_qr("upi://pay?pa=bscit.dhruvbendre@oksbi&pn=Hackathon&am=100") 
         st.image(qr_bytes, caption="Scan using any UPI App", width=250)
     with col2:
@@ -122,8 +121,7 @@ def pay_screen():
 
     col3, col4 = st.columns(2)
     with col3:
-        with col3:
-            if st.button("Payment Complete", use_container_width=True, key="payment_btn"):
+            if st.button("Payment Complete", width="stretch", key="payment_btn"):
                 with st.spinner("Processing registration and sending confirmation..."):
                     
                     # FIX 2: Use the verified fields extracted above to ensure data is never None
@@ -132,8 +130,7 @@ def pay_screen():
                     target_team = teamname
                     
                     if target_email and target_email != "N/A":
-                        # Trigger your Agno-Groq agent pipeline directly
-                        success = trigger_agno_groq_email(
+                        success = send_confirmation_email(
                             recipient_email=target_email, 
                             fullname=target_name, 
                             teamname=target_team
@@ -142,9 +139,9 @@ def pay_screen():
                         if success:
                             st.toast(f"🚀 Success! Email sent to {target_email}")
                         else:
-                            st.toast("⚠️ Data logged, but the AI email delivery encountered an issue.")
+                            st.toast("⚠️ Data logged, but the confirmation email could not be sent.")
                     else:
-                        st.error("Could not trace a valid target registration email address for this session.")
+                        st.toast("⚠️ Could not trace a valid target registration email address for this session.")
                         
                 st.session_state.payment_done = True
                 st.rerun()
@@ -163,7 +160,7 @@ def pay_screen():
                 data=receipt_data,
                 file_name=f"Receipt_{teamname.replace(' ', '_')}.pdf",
                 mime="application/pdf",
-                use_container_width=True,
+                width="stretch",
                 key="receipt_download_btn"
             )
             
