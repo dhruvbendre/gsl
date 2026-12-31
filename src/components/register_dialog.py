@@ -1,3 +1,4 @@
+import httpx
 import streamlit as st
 from src.database.db import create_registrations, get_team_mem
 
@@ -63,7 +64,10 @@ def register_dialog():
                     error_msg = getattr(e, 'message', str(e)).lower()
                     
                     # User-friendly error mapping
-                    if "email" in error_msg and ("unique" in error_msg or "already exists" in error_msg):
+                    if isinstance(e, httpx.TransportError):
+                        st.error("⚠️ The registration database cannot be reached right now. Please try again later.")
+
+                    elif "email" in error_msg and ("unique" in error_msg or "already exists" in error_msg):
                         st.error("✉️ This email address is already registered. Please use a different one.")
 
                     elif ("teamname" in error_msg or "team_name" in error_msg) and ("unique" in error_msg or "already exists" in error_msg):
@@ -77,7 +81,8 @@ def register_dialog():
                         
                     else:
                         # Fallback for unexpected errors (still keeping it clean for the user)
-                        st.error("⚠️ Something went wrong while saving your details. Please double-check your inputs.")
+                        code = getattr(e, "code", None) or type(e).__name__
+                        st.error(f"⚠️ Something went wrong while saving your details. Please double-check your inputs. (error {code})")
                         print(f"Registration failed: {type(e).__name__}: {e}")
                         
             else:
